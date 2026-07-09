@@ -22,24 +22,24 @@
           </div>
 
           <label class="drop-zone" for="pdfInput">
-            <input id="pdfInput" type="file" accept="application/pdf,.md,.markdown,.txt" multiple>
-            <span class="drop-title">Adaugă fișiere</span>
-            <span class="drop-copy">PDF, Markdown (.md) sau text (.txt)</span>
+            <input id="pdfInput" type="file" accept=".md,.markdown,.txt" multiple>
+            <span class="drop-title">Încarcă Banca de Întrebări</span>
+            <span class="drop-copy">Selectează fișierul Markdown (.md)</span>
           </label>
 
           <div class="control-group">
             <label for="quizType">Tip quiz</label>
             <select id="quizType">
               <option value="practice">Pregătire</option>
-              <option value="exam">Examen — 9 întrebări</option>
+              <option value="exam">Examen — 9 întrebări (Blueprint)</option>
             </select>
           </div>
 
           <div class="control-group" id="questionCountGroup">
             <label for="questionCount">Număr de întrebări</label>
             <div class="range-row">
-              <input id="questionCount" type="range" min="10" max="90" value="30" step="1">
-              <output id="questionCountOut">30</output>
+              <input id="questionCount" type="range" min="5" max="90" value="15" step="1">
+              <output id="questionCountOut">15</output>
             </div>
           </div>
 
@@ -47,16 +47,16 @@
             <label for="focusMode">Mod de lucru</label>
             <select id="focusMode">
               <option value="balanced">Mix echilibrat</option>
-              <option value="weak">Integrează punctele slabe</option>
+              <option value="weak">Prioritizează greșelile</option>
             </select>
           </div>
 
-          <button id="extractBtn" class="primary-btn" type="button">Extrage textul</button>
-          <button id="generateBtn" class="primary-btn alt" type="button" disabled>Generează quiz</button>
+          <button id="extractBtn" class="primary-btn" type="button">Încarcă Banca</button>
+          <button id="generateBtn" class="primary-btn alt" type="button" disabled>Începe Quiz-ul</button>
 
           <div class="stats-panel">
-            <div><span id="fileCount">0</span><small>PDF-uri</small></div>
-            <div><span id="questionTotal">0</span><small>întrebări</small></div>
+            <div><span id="fileCount">0</span><small>Fișiere</small></div>
+            <div><span id="questionTotal">0</span><small>în bancă</small></div>
             <div><span id="scoreNow">0%</span><small>scor</small></div>
           </div>
         </aside>
@@ -65,15 +65,14 @@
           <header class="topbar">
             <div>
               <p class="eyebrow">Antrenament adaptiv</p>
-              <h2 id="sessionTitle">Încarcă PDF-urile și construiește quiz-ul</h2>
+              <h2 id="sessionTitle">Încarcă fișierul .md și începe</h2>
             </div>
             <div class="top-actions">
-              <button id="reviewWeakBtn" class="ghost-btn" type="button">Quiz adaptiv</button>
-              <button id="resetBtn" class="ghost-btn danger" type="button">Reset</button>
+              <button id="resetBtn" class="ghost-btn danger" type="button">Reset istoric</button>
             </div>
           </header>
 
-          <div id="status" class="status" role="status">Aștept fișiere PDF.</div>
+          <div id="status" class="status" role="status">Aștept fișierul Markdown.</div>
 
           <div id="timerBar" class="timer-bar">
             <span class="timer-icon">⏱</span>

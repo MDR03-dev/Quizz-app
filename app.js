@@ -4,8 +4,8 @@
 
 const state = {
   files: [],
-  documents: [],
-  questions: [],
+  bank: [],             // All parsed questions from the uploaded Markdown
+  questions: [],        // Questions selected for the current quiz
   answers: new Map(),   // id → { selected: [], text: "" }
   checked: new Map(),   // id → { correct, score, message }
   pool: loadPool(),     // { [id]: { question, consecutiveCorrect } }
@@ -25,7 +25,6 @@ const els = {
   focusMode:          document.getElementById("focusMode"),
   extractBtn:         document.getElementById("extractBtn"),
   generateBtn:        document.getElementById("generateBtn"),
-  reviewWeakBtn:      document.getElementById("reviewWeakBtn"),
   resetBtn:           document.getElementById("resetBtn"),
   fileCount:          document.getElementById("fileCount"),
   questionTotal:      document.getElementById("questionTotal"),
@@ -55,13 +54,13 @@ const els = {
 /* ─── Event Listeners ─── */
 els.pdfInput.addEventListener("change", () => {
   state.files = [...els.pdfInput.files];
-  state.documents = [];
+  state.bank = [];
   state.questions = [];
   state.answers.clear();
   state.checked.clear();
   state.quizSubmitted = false;
   els.generateBtn.disabled = true;
-  setStatus(`${state.files.length} PDF-uri selectate. Apasă „Extrage textul".`);
+  setStatus(`${state.files.length} fișiere selectate. Apasă „Încarcă Banca".`);
   renderStats();
   renderQuestions();
 });
@@ -71,22 +70,14 @@ els.questionCount.addEventListener("input", () => {
 });
 
 els.quizType.addEventListener("change", syncQuizType);
-els.extractBtn.addEventListener("click", extractText);
+els.extractBtn.addEventListener("click", loadBank);
 els.generateBtn.addEventListener("click", generateQuiz);
-
-els.reviewWeakBtn.addEventListener("click", () => {
-  els.quizType.value = "practice";
-  els.focusMode.value = "weak";
-  syncQuizType();
-  if (state.documents.length) generateQuiz();
-});
-
 els.resetBtn.addEventListener("click", resetProgress);
 els.submitQuizBtn.addEventListener("click", submitQuiz);
 
 els.newQuizBtn.addEventListener("click", () => {
   els.resultsOverlay.classList.remove("active");
-  if (state.documents.length) generateQuiz();
+  if (state.bank.length) generateQuiz();
 });
 
 els.closeResultsBtn.addEventListener("click", () => {
@@ -96,17 +87,24 @@ els.closeResultsBtn.addEventListener("click", () => {
 syncQuizType();
 renderStats();
 
-/* ─── Extract Text from PDFs ─── */
-async function extractText() {
-  if (!state.files.length) { setStatus("Alege PDF-uri mai întâi."); return; }
-  setBusy(true, "Extrag textul din PDF-uri...");
+/* ─── Load Bank from Backend Parser ─── */
+async function loadBank() {
+  if (!state.files.length) { setStatus("Alege un fișier Markdown mai întâi."); return; }
+  setBusy(true, "Încarc și parsez banca de întrebări...");
   try {
     const form = new FormData();
-    state.files.forEach((f) => form.append("pdfs", f));
-    const data = await postForm("/api/extract", form);
-    state.documents = data.documents || [];
-    els.generateBtn.disabled = !state.documents.length;
-    setStatus(`Text extras cu succes (${data.totalCharacters.toLocaleString("ro-RO")} caractere). Poți genera quiz-ul.`);
+    state.files.forEach((f) => form.append("files", f));
+    
+    const response = await fetch("/api/parse-bank", { method: "POST", body: form });
+    if (!response.ok) throw new Error("Eroare la parsarea fișierului.");
+    
+    const data = await response.json();
+    state.bank = data.bank || [];
+    
+    if (state.bank.length === 0) throw new Error("Nu am găsit întrebări valide în fișier (lipsesc delimitatorii --- sau ID-urile).");
+    
+    els.generateBtn.disabled = false;
+    setStatus(`Bancă încărcată: ${state.bank.length} întrebări disponibile. Apasă „Începe Quiz-ul".`);
   } catch (e) {
     setStatus(`Eroare: ${e.message}`);
   } finally {
@@ -116,58 +114,32 @@ async function extractText() {
 }
 
 /* ─── Generate Quiz ─── */
-async function generateQuiz() {
-  if (!state.documents.length) return;
+function generateQuiz() {
+  if (!state.bank.length) return;
   stopTimer();
   state.quizSubmitted = false;
-  setBusy(true, "Generez întrebările și mixez cu cele din istoric...");
+  setBusy(true, "Selecție întrebări...");
 
   try {
     const quizType = els.quizType.value;
     const isExam = quizType === "exam";
-    const totalTarget = isExam ? 9 : Number(els.questionCount.value);
 
-    // Pull questions from the weak pool
-    const poolValues = Object.values(state.pool)
-      .sort((a, b) => a.consecutiveCorrect - b.consecutiveCorrect);
-
-    const maxInject = isExam
-      ? Math.min(2, poolValues.length)
-      : els.focusMode.value === "weak"
-        ? Math.min(Math.floor(totalTarget * 0.5), poolValues.length)
-        : Math.min(Math.floor(totalTarget * 0.2), poolValues.length);
-
-    const toInject = poolValues.slice(0, maxInject).map((p) => ({
-      ...p.question,
-      id: p.question.id + "-rep",
-    }));
-
-    const countNeeded = totalTarget - toInject.length;
-    const weakTopics = poolValues.map((p) => p.question.topic).slice(0, 5);
-
-    let freshQuestions = [];
-    if (countNeeded > 0) {
-      const data = await postJson("/api/generate", {
-        documents: state.documents,
-        count: countNeeded,
-        mode: isExam ? "exam" : els.focusMode.value,
-        weakTopics,
-      });
-      freshQuestions = data.questions || [];
-      els.sourceMode.textContent = data.source || "Local";
+    if (isExam) {
+      state.questions = generateExamBlueprint();
+      els.sessionTitle.textContent = "Examen — 9 întrebări";
+      els.sourceMode.textContent = "Examen (Blueprint)";
+    } else {
+      const count = Number(els.questionCount.value);
+      const prioritizeWeak = els.focusMode.value === "weak";
+      state.questions = generatePracticeQuiz(count, prioritizeWeak);
+      els.sessionTitle.textContent = "Quiz Antrenament";
+      els.sourceMode.textContent = prioritizeWeak ? "Sistem Adaptiv" : "Mix Echilibrat";
     }
 
-    // Merge and shuffle
-    state.questions = shuffleArray([...toInject, ...freshQuestions]);
     state.answers.clear();
     state.checked.clear();
 
-    els.sessionTitle.textContent = isExam ? "Examen — 9 întrebări" : "Quiz antrenament";
-    setStatus(
-      `${state.questions.length} întrebări pregătite` +
-      (toInject.length ? ` (inclusiv ${toInject.length} din istoric).` : ".")
-    );
-
+    setStatus(`${state.questions.length} întrebări pregătite. Mult succes!`);
     renderQuestions();
     renderQuestionNav();
 
@@ -179,12 +151,86 @@ async function generateQuiz() {
       els.submitBar.classList.remove("active");
     }
   } catch (e) {
-    setStatus(`Eroare: ${e.message}`);
+    setStatus(`Eroare selecție: ${e.message}`);
   } finally {
     setBusy(false);
     renderStats();
   }
 }
+
+/* ─── Selection Algorithms ─── */
+function generatePracticeQuiz(targetCount, prioritizeWeak) {
+  // Pool active consists of questions with consecutiveCorrect < 2
+  const activePoolKeys = Object.keys(state.pool).filter(id => state.pool[id].consecutiveCorrect < 2);
+  const weakBankItems = state.bank.filter(q => activePoolKeys.includes(q.id));
+  const otherItems = state.bank.filter(q => !activePoolKeys.includes(q.id));
+  
+  let selected = [];
+  
+  if (prioritizeWeak && weakBankItems.length > 0) {
+    // Max 50% of the quiz from weak items, but if bank is small, adjust
+    const maxWeak = Math.min(Math.ceil(targetCount * 0.5), weakBankItems.length);
+    selected = shuffleArray(weakBankItems).slice(0, maxWeak);
+  } else if (!prioritizeWeak && weakBankItems.length > 0) {
+    // Balanced mode: still include some weak items, max 20%
+    const maxWeak = Math.min(Math.ceil(targetCount * 0.2), weakBankItems.length);
+    selected = shuffleArray(weakBankItems).slice(0, maxWeak);
+  }
+
+  // Fill the rest with other items
+  const needed = targetCount - selected.length;
+  if (needed > 0) {
+    const randomFresh = shuffleArray(otherItems).slice(0, needed);
+    selected = [...selected, ...randomFresh];
+  }
+
+  // If we still need more and we have remaining weak items (e.g. they requested more questions than fresh ones available)
+  if (selected.length < targetCount && weakBankItems.length > selected.length) {
+    const unusedWeak = weakBankItems.filter(q => !selected.includes(q));
+    const extraNeeded = targetCount - selected.length;
+    selected = [...selected, ...shuffleArray(unusedWeak).slice(0, extraNeeded)];
+  }
+
+  return shuffleArray(selected);
+}
+
+function generateExamBlueprint() {
+  const selected = [];
+  const bank = [...state.bank];
+  
+  // Blueprint spec
+  const blueprint = [
+    { type: 'multiple_choice_partial', isNegative: false, count: 2 },
+    { type: 'multiple_choice_all_or_nothing', isNegative: true, count: 1 },  // 1x not-characteristic
+    { type: 'multiple_choice_all_or_nothing', isNegative: false, count: 1 }, // 1x normal aon
+    { type: 'short_answer', isNegative: false, count: 1 },
+    { type: 'essay', isNegative: false, count: 2 },
+    { type: 'code', isNegative: false, count: 2 }
+  ];
+
+  for (const req of blueprint) {
+    // Filter matching questions
+    const candidates = bank.filter(q => 
+      q.type === req.type && 
+      (req.isNegative ? q.isNegative === true : !q.isNegative) &&
+      !selected.includes(q)
+    );
+    
+    // Pick the required amount
+    const picked = shuffleArray(candidates).slice(0, req.count);
+    selected.push(...picked);
+  }
+
+  // If blueprint didn't yield exactly 9 (e.g. missing code questions in bank), fill remaining randomly
+  let needed = 9 - selected.length;
+  if (needed > 0) {
+    const remaining = shuffleArray(bank.filter(q => !selected.includes(q)));
+    selected.push(...remaining.slice(0, needed));
+  }
+
+  return shuffleArray(selected);
+}
+
 
 /* ─── Timer ─── */
 function startTimer() {
@@ -264,7 +310,8 @@ function showResults() {
   });
 
   const correctCount = [...state.checked.values()].filter((r) => r.correct).length;
-  const weakPoolSize = Object.keys(state.pool).length;
+  // Weak pool size (only items with consecutiveCorrect < 2)
+  const weakPoolSize = Object.values(state.pool).filter(p => p.consecutiveCorrect < 2).length;
 
   let html = `
     <div class="breakdown-row"><span>Punctaj total</span><span>${earnedPoints.toFixed(1)} / ${totalPoints}</span></div>
@@ -298,7 +345,7 @@ function showResults() {
 /* ─── Render Questions ─── */
 function renderQuestions() {
   if (!state.questions.length) {
-    els.questionList.innerHTML = `<div class="empty-state"><h3>Quiz-ul tău va apărea aici</h3><p>Tipuri incluse: grilă cu punctaj parțial, grilă all-or-nothing, răspuns scurt, eseu, cod și combinații. Include și întrebări de tipul „Care NU sunt caracteristicile lui X?".</p></div>`;
+    els.questionList.innerHTML = `<div class="empty-state"><h3>Quiz-ul tău va apărea aici</h3><p>Banca ta de întrebări Markdown va asigura experiența optimă de învățare.</p></div>`;
     els.questionNav.classList.remove("active");
     return;
   }
@@ -326,7 +373,7 @@ function renderQuestions() {
 
 function buildQuestionHTML(q, index) {
   const feedback = state.checked.get(q.id);
-  const isRepeated = q.id.endsWith("-rep");
+  const isWeak = state.pool[q.id] && state.pool[q.id].consecutiveCorrect < 2;
   const typeClass = getTypeClass(q.type, q.isNegative);
 
   return `
@@ -334,16 +381,16 @@ function buildQuestionHTML(q, index) {
       <div class="question-meta">
         <span class="pill">${index + 1}</span>
         <span class="pill ${typeClass}">${typeLabel(q.type)}</span>
-        ${q.isNegative ? `<span class="pill type-negative">Negativă</span>` : ""}
-        ${isRepeated ? `<span class="pill weak-pill">Din istoric greșeli</span>` : `<span class="pill">${esc(q.topic)}</span>`}
+        ${q.isNegative ? `<span class="pill type-negative">Nu este o caracteristică</span>` : ""}
+        ${isWeak ? `<span class="pill weak-pill">Greșeală din istoric</span>` : `<span class="pill">${esc(q.topic)}</span>`}
       </div>
       <span class="points-badge">${q.points}p</span>
     </div>
-    <div class="prompt">${esc(q.prompt)}</div>
+    <div class="prompt">${esc(q.prompt).replace(/\n/g, '<br>')}</div>
     ${buildAnswerArea(q)}
     <div class="card-actions">
       <button class="primary-btn inline" type="button" data-check>Verifică</button>
-      <button class="ghost-btn" type="button" data-show>Arată model</button>
+      <button class="ghost-btn" type="button" data-show>Arată răspunsul</button>
     </div>
     ${feedback
       ? `<div class="feedback ${feedback.correct ? "good" : "bad"}" data-feedback>${formatFeedback(q, feedback)}</div>`
@@ -354,19 +401,7 @@ function buildQuestionHTML(q, index) {
 
 function buildAnswerArea(q) {
   if (q.type === "short_answer") {
-    return `<input type="text" class="short-input" placeholder="Scrie răspunsul..." data-answer-input>`;
-  }
-
-  if (q.options?.length && q.type === "combo") {
-    return `
-      <div class="options">${q.options.map((o) => `
-        <label class="option">
-          <input type="checkbox" name="${q.id}" value="${escAttr(o.id)}">
-          <span>${esc(o.text)}</span>
-        </label>`).join("")}
-      </div>
-      <textarea class="answer-box" placeholder="Justifică alegerea..." data-answer-text></textarea>
-    `;
+    return `<input type="text" class="short-input" placeholder="Scrie răspunsul (1-3 cuvinte)..." data-answer-input>`;
   }
 
   if (q.options?.length) {
@@ -379,11 +414,11 @@ function buildAnswerArea(q) {
   }
 
   if (q.type === "code") {
-    return `<textarea class="answer-box code-like" placeholder="Scrie codul aici..." data-answer-text></textarea>`;
+    return `<textarea class="answer-box code-like" placeholder="Scrie codul tău aici..." data-answer-text></textarea>`;
   }
 
-  // essay / fallback
-  return `<textarea class="answer-box" placeholder="Scrie răspunsul tău..." data-answer-text></textarea>`;
+  // essay
+  return `<textarea class="answer-box" placeholder="Argumentează răspunsul tău aici..." data-answer-text></textarea>`;
 }
 
 /* ─── Check / Grade Question ─── */
@@ -402,7 +437,7 @@ function checkQuestion(id, silent = false) {
 
   const result = grade(q, answer);
   state.checked.set(id, result);
-  updatePool(q, result);
+  updatePool(id, result.correct);
 
   // Update card UI
   const feedbackEl = card.querySelector("[data-feedback]");
@@ -428,12 +463,12 @@ function grade(q, answer) {
     const rightSel = answer.selected.filter((id) => correctIds.includes(id));
     const allRight = correctIds.length === rightSel.length && wrongSel.length === 0;
 
-    // All-or-nothing
-    if (q.type.includes("all_or_nothing") || q.type === "combo") {
+    // All-or-nothing (and not-characteristic)
+    if (q.type === "multiple_choice_all_or_nothing") {
       return {
         correct: allRight,
         score: allRight ? q.points : 0,
-        message: allRight ? "Corect! Toate variantele selectate sunt corecte." : "Greșit. La acest tip se punctează doar răspunsul perfect.",
+        message: allRight ? "Corect! Toate variantele selectate sunt corecte." : "Greșit. La acest tip de întrebare trebuie ales fix setul corect, fără greșeli.",
       };
     }
 
@@ -442,44 +477,51 @@ function grade(q, answer) {
       return {
         correct: false,
         score: 0,
-        message: `Greșit — ai selectat ${wrongSel.length} opțiune(i) incorectă(e). Orice selecție greșită anulează punctajul.`,
+        message: `Greșit. Ai selectat ${wrongSel.length} variantă(e) incorectă(e). Orice selecție greșită anulează punctajul întrebării.`,
       };
     }
 
     // Partial credit: only correct selected (maybe not all)
     const score = (rightSel.length / Math.max(correctIds.length, 1)) * q.points;
-    const isPartial = rightSel.length < correctIds.length;
+    const isPartial = rightSel.length > 0 && rightSel.length < correctIds.length;
     return {
-      correct: !isPartial,
+      correct: rightSel.length > 0, // Mark wrong if none selected
       score: Math.round(score * 10) / 10,
       message: isPartial
-        ? `Punctaj parțial: ai selectat ${rightSel.length} din ${correctIds.length} răspunsuri corecte.`
-        : "Corect! Toate variantele selectate sunt corecte.",
+        ? `Punctaj parțial: ai identificat ${rightSel.length} din ${correctIds.length} răspunsuri corecte, fără să greșești.`
+        : (allRight ? "Corect! Perfect." : "Niciun răspuns selectat."),
     };
   }
 
   // Short answer
   if (q.type === "short_answer") {
     const userAnswer = answer.text.toLowerCase().trim();
-    const isCorrect = q.correctAnswers.some((ca) => ca.toLowerCase().trim() === userAnswer);
+    // Allow matching if correctAnswers is populated
+    let isCorrect = false;
+    if (q.correctAnswers && q.correctAnswers.length > 0) {
+      isCorrect = q.correctAnswers.some((ca) => ca.toString().toLowerCase().trim() === userAnswer);
+    } else {
+      isCorrect = userAnswer.length > 0; // fallback if no answer provided in MD
+    }
+    
     return {
       correct: isCorrect,
       score: isCorrect ? q.points : 0,
       message: isCorrect
         ? "Corect!"
-        : `Greșit. Răspunsul așteptat: ${q.correctAnswers[0]}.`,
+        : (q.correctAnswers?.length ? `Greșit. Variante acceptate: ${q.correctAnswers.join(" | ")}.` : "Eroare: Nu e definit niciun răspuns în bancă."),
     };
   }
 
   // Essay / Code — mark as "needs review" if they wrote something substantial
-  const minLength = q.type === "code" ? 15 : 30;
+  const minLength = q.type === "code" ? 10 : 20;
   const wrote = answer.text.length >= minLength;
   return {
-    correct: wrote, // Generous — user self-evaluates with sample answer
+    correct: wrote,
     score: wrote ? q.points : 0,
     message: wrote
-      ? "Răspuns înregistrat. Compară cu modelul de mai jos."
-      : `Răspunsul este prea scurt (minim ${minLength} caractere).`,
+      ? "Răspuns înregistrat. Compară cu rubrica și explicația pentru autoevaluare."
+      : `Prea scurt pentru a fi considerat un răspuns complet.`,
   };
 }
 
@@ -522,28 +564,21 @@ function showAnswer(id) {
   const feedbackEl = card.querySelector("[data-feedback]");
   if (!feedbackEl) return;
 
-  let html = `<strong>Model de răspuns</strong>`;
+  let html = `<strong>Model / Răspuns corect</strong>`;
 
   // Show correct options
   if (q.options?.length) {
-    const correctOpts = q.options.filter((o) => o.correct);
-    html += `<br><span>Variante corecte: ${correctOpts.map((o) => esc(o.text)).join("; ")}</span>`;
     highlightOptions(card, q, []);
   }
 
   // Short answer
   if (q.correctAnswers?.length) {
-    html += `<br><span>Răspunsuri acceptate: ${q.correctAnswers.join(", ")}</span>`;
-  }
-
-  // Sample answer
-  if (q.sampleAnswer) {
-    html += `<br><small><strong>Exemplu:</strong> ${esc(q.sampleAnswer)}</small>`;
+    html += `<br><span>Variante: ${q.correctAnswers.join(" | ")}</span>`;
   }
 
   // Rubric
   if (q.rubric?.length) {
-    html += `<br><small><strong>Criterii:</strong> ${q.rubric.map((r) => esc(r)).join(" • ")}</small>`;
+    html += `<br><small><strong>Criterii:</strong> <ul>${q.rubric.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></small>`;
   }
 
   // Explanation
@@ -556,27 +591,17 @@ function showAnswer(id) {
 }
 
 /* ─── Spaced Repetition Pool ─── */
-function updatePool(question, result) {
-  const originalId = question.id.replace(/-rep$/, "");
-  const qToSave = { ...question, id: originalId };
+function updatePool(id, isCorrect) {
+  if (!state.pool[id]) {
+    state.pool[id] = { consecutiveCorrect: 0 };
+  }
 
-  if (!result.correct) {
-    // Wrong answer: add to pool or reset consecutive count
-    if (!state.pool[originalId]) {
-      state.pool[originalId] = { question: qToSave, consecutiveCorrect: 0 };
-    } else {
-      state.pool[originalId].consecutiveCorrect = 0;
-    }
+  if (isCorrect) {
+    state.pool[id].consecutiveCorrect += 1;
+    // 2 consecutive correct -> removed from active priority tracking
+    // We don't delete it completely so we can track stats, but it's >= 2
   } else {
-    // Correct answer
-    if (state.pool[originalId]) {
-      state.pool[originalId].consecutiveCorrect += 1;
-      // Remove after 2 consecutive correct
-      if (state.pool[originalId].consecutiveCorrect >= 2) {
-        delete state.pool[originalId];
-      }
-    }
-    // If not in pool and correct, don't add it
+    state.pool[id].consecutiveCorrect = 0; // reset
   }
 
   savePool();
@@ -595,7 +620,7 @@ function resetProgress() {
   state.answers.clear();
   state.checked.clear();
   localStorage.removeItem("pdfQuizPool");
-  setStatus("Istoricul punctelor slabe a fost șters.");
+  setStatus("Istoricul punctelor slabe a fost șters din browser.");
   renderStats();
 }
 
@@ -636,9 +661,13 @@ function renderStats() {
   const score = [...state.checked.values()].reduce((s, r) => s + r.score, 0);
 
   els.fileCount.textContent = state.files.length;
-  els.questionTotal.textContent = state.questions.length;
+  els.questionTotal.textContent = state.bank.length;
   els.answeredCount.textContent = answered;
-  els.weakCount.textContent = Object.keys(state.pool).length;
+  
+  // Weak count = items in pool with < 2 consecutive corrects that ALSO exist in the current loaded bank
+  const weakCount = state.bank.filter(q => state.pool[q.id] && state.pool[q.id].consecutiveCorrect < 2).length;
+  els.weakCount.textContent = weakCount;
+  
   els.scoreNow.textContent = maxPts ? `${Math.round((score / maxPts) * 100)}%` : "0%";
 }
 
@@ -653,7 +682,7 @@ function syncQuizType() {
 
 function setBusy(busy, msg) {
   els.extractBtn.disabled = busy;
-  els.generateBtn.disabled = busy || !state.documents.length;
+  els.generateBtn.disabled = busy || !state.bank.length;
   if (msg) setStatus(msg);
 }
 
@@ -661,12 +690,11 @@ function setStatus(msg) { els.status.textContent = msg; }
 
 function typeLabel(type) {
   const labels = {
-    multiple_choice_partial: "Grilă parțial",
-    multiple_choice_all_or_nothing: "Grilă all-or-nothing",
-    short_answer: "Răspuns scurt",
+    multiple_choice_partial: "Multiple-Choice (Parțial)",
+    multiple_choice_all_or_nothing: "Multiple-Choice (All-or-nothing)",
+    short_answer: "Răspuns Scurt",
     essay: "Eseu",
     code: "Cod",
-    combo: "Combo",
   };
   return labels[type] || type.replace(/_/g, " ");
 }
@@ -679,7 +707,6 @@ function getTypeClass(type, isNegative) {
     short_answer: "type-short",
     essay: "type-essay",
     code: "type-code",
-    combo: "type-combo",
   };
   return classes[type] || "";
 }
@@ -701,27 +728,4 @@ function shuffleArray(arr) {
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
-}
-
-/* ─── Network ─── */
-async function postForm(url, body) {
-  const res = await fetch(url, { method: "POST", body });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Eroare de server.");
-  }
-  return res.json();
-}
-
-async function postJson(url, body) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Eroare la generare.");
-  }
-  return res.json();
 }
