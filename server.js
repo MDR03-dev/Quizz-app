@@ -9,6 +9,7 @@ const pdfParse = require("pdf-parse");
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PORT = Number(process.env.PORT || 5173);
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -36,7 +37,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && req.url === "/api/generate") {
       const body = await readJson(req);
       const questions = await generateQuestions(body);
-      sendJson(res, { questions, source: process.env.OPENAI_API_KEY ? "AI" : "Local" });
+      const source = process.env.GEMINI_API_KEY ? "Gemini AI" : (process.env.OPENAI_API_KEY ? "OpenAI" : "Local");
+      sendJson(res, { questions, source });
       return;
     }
 
@@ -149,7 +151,13 @@ async function generateQuestions({ documents = [], count = 20, mode = "balanced"
   const text = documents.map((d) => `Sursa: ${d.name}\n${d.text}`).join("\n\n").slice(0, 55000);
   if (!text.trim()) throw new Error("Textul extras este gol.");
 
-  if (process.env.OPENAI_API_KEY) {
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      return await generateWithGemini({ text, count, mode, weakTopics });
+    } catch (e) {
+      console.warn("Gemini generation failed, falling back to local:", e.message);
+    }
+  } else if (process.env.OPENAI_API_KEY) {
     try {
       return await generateWithOpenAI({ text, count, mode, weakTopics });
     } catch (e) {
@@ -158,6 +166,38 @@ async function generateQuestions({ documents = [], count = 20, mode = "balanced"
   }
 
   return generateLocally({ documents, count, mode, weakTopics });
+}
+
+/* ─── Gemini Generation ─── */
+async function generateWithGemini({ text, count, mode, weakTopics }) {
+  const prompt = `Creează ${count} întrebări de examen în română din materialul de mai jos.
+Include tipurile: multiple_choice_partial, multiple_choice_all_or_nothing, short_answer, essay, code, combo.
+Include OBLIGATORIU și întrebări negative de tipul "Care NU sunt caracteristici pentru X?". La acestea, opțiunile marcate cu "correct: true" TREBUIE să fie afirmațiile FALSE/GREȘITE conform textului (deoarece răspund corect la cerința negativă).
+Modul cerut: ${mode}. Dacă modul este "exam", generează exact 9 întrebări mai complexe.
+Zone slabe precedente: ${weakTopics.join(", ") || "niciuna"}. Include 1-2 întrebări pe aceste teme dacă există.
+Răspunde DOAR JSON valid, array de obiecte cu: id, type, topic, source, prompt, options, correctAnswers, sampleAnswer, rubric, explanation, points, isNegative.
+La grile, options este array de {id,text,correct}. La răspuns scurt, correctAnswers are variante acceptate ca stringuri.
+
+Material:
+${text}`;
+
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      systemInstruction: { parts: [{ text: "Ești un profesor exigent care creează quiz-uri JSON." }] },
+      generationConfig: {
+        temperature: 0.35,
+        responseMimeType: "application/json"
+      }
+    }),
+  });
+
+  if (!response.ok) throw new Error(`Gemini a răspuns cu ${response.status}`);
+  const data = await response.json();
+  const json = (data.candidates?.[0]?.content?.parts?.[0]?.text || "[]").trim();
+  return normalizeQuestions(JSON.parse(json));
 }
 
 /* ─── OpenAI Generation ─── */
