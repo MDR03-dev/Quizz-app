@@ -113,15 +113,33 @@ async function readMultipartFiles(req) {
   return files;
 }
 
-/* ─── PDF Text Extraction ─── */
+/* ─── Document Text Extraction ─── */
 async function extractDocumentText(file) {
+  const ext = (file.filename.match(/\.([^.]+)$/)?.[1] || "").toLowerCase();
+  console.log(`Parsez: ${file.filename} (${file.data.length} bytes, ext: .${ext})`);
+
+  // Markdown and plain text — just read as UTF-8
+  if (ext === "md" || ext === "markdown" || ext === "txt") {
+    const text = file.data.toString("utf8").replace(/\r\n/g, "\n").trim();
+    console.log(`Text din ${file.filename}: ${text.length} caractere`);
+    if (!text || text.length < 10) {
+      throw new Error(`Fișierul ${file.filename} este gol sau prea scurt.`);
+    }
+    return { name: file.filename, text, extraction: "text" };
+  }
+
+  // PDF — use pdf-parse
   try {
     const data = await pdfParse(file.data);
     const text = data.text.replace(/\s+/g, " ").trim();
-    if (!text || text.length < 50) throw new Error("Text insuficient.");
+    console.log(`Text extras din ${file.filename}: ${text.length} caractere`);
+    if (!text || text.length < 10) {
+      throw new Error(`Text insuficient extras din ${file.filename} (${text.length} caractere). PDF-ul poate fi scanat.`);
+    }
     return { name: file.filename, text, extraction: "text" };
-  } catch {
-    throw new Error(`Eroare la parsarea ${file.filename}: PDF scanat sau protejat.`);
+  } catch (err) {
+    console.error(`Eroare reală la ${file.filename}:`, err.message);
+    throw new Error(`Eroare la parsarea ${file.filename}: ${err.message}`);
   }
 }
 
