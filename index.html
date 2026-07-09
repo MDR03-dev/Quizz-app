@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ro">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Generează quiz-uri din PDF-uri de curs. Antrenament adaptiv cu întrebări repetate.">
+    <meta name="theme-color" content="#07090f">
+    <title>PDF Quiz Trainer</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="workspace">
+        <aside class="sidebar" aria-label="Panou de control">
+          <div class="brand">
+            <div class="mark">QT</div>
+            <div>
+              <h1>PDF Quiz Trainer</h1>
+              <p>Învață din cursuri, repetă unde ai greșit.</p>
+            </div>
+          </div>
+
+          <label class="drop-zone" for="pdfInput">
+            <input id="pdfInput" type="file" accept="application/pdf" multiple>
+            <span class="drop-title">Adaugă PDF-uri</span>
+            <span class="drop-copy">Selectează unul sau mai multe fișiere de curs.</span>
+          </label>
+
+          <div class="control-group">
+            <label for="quizType">Tip quiz</label>
+            <select id="quizType">
+              <option value="practice">Pregătire</option>
+              <option value="exam">Examen — 9 întrebări</option>
+            </select>
+          </div>
+
+          <div class="control-group" id="questionCountGroup">
+            <label for="questionCount">Număr de întrebări</label>
+            <div class="range-row">
+              <input id="questionCount" type="range" min="10" max="90" value="30" step="1">
+              <output id="questionCountOut">30</output>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label for="focusMode">Mod de lucru</label>
+            <select id="focusMode">
+              <option value="balanced">Mix echilibrat</option>
+              <option value="weak">Integrează punctele slabe</option>
+            </select>
+          </div>
+
+          <button id="extractBtn" class="primary-btn" type="button">Extrage textul</button>
+          <button id="generateBtn" class="primary-btn alt" type="button" disabled>Generează quiz</button>
+
+          <div class="stats-panel">
+            <div><span id="fileCount">0</span><small>PDF-uri</small></div>
+            <div><span id="questionTotal">0</span><small>întrebări</small></div>
+            <div><span id="scoreNow">0%</span><small>scor</small></div>
+          </div>
+        </aside>
+
+        <section class="main-panel">
+          <header class="topbar">
+            <div>
+              <p class="eyebrow">Antrenament adaptiv</p>
+              <h2 id="sessionTitle">Încarcă PDF-urile și construiește quiz-ul</h2>
+            </div>
+            <div class="top-actions">
+              <button id="reviewWeakBtn" class="ghost-btn" type="button">Quiz adaptiv</button>
+              <button id="resetBtn" class="ghost-btn danger" type="button">Reset</button>
+            </div>
+          </header>
+
+          <div id="status" class="status" role="status">Aștept fișiere PDF.</div>
+
+          <div id="timerBar" class="timer-bar">
+            <span class="timer-icon">⏱</span>
+            <div class="timer-track"><div id="timerFill" class="timer-fill"></div></div>
+            <span id="timerText" class="timer-text">45:00</span>
+          </div>
+
+          <section class="progress-strip" aria-label="Progres">
+            <div class="metric"><strong id="answeredCount">0</strong><span>rezolvate</span></div>
+            <div class="metric"><strong id="weakCount">0</strong><span>de repetat</span></div>
+            <div class="metric"><strong id="sourceMode">—</strong><span>sursă</span></div>
+          </section>
+
+          <nav id="questionNav" class="question-nav" aria-label="Navigare întrebări"></nav>
+
+          <section id="questionList" class="question-list" aria-live="polite">
+            <div class="empty-state">
+              <h3>Quiz-ul tău va apărea aici</h3>
+              <p>Tipuri incluse: grilă cu punctaj parțial, grilă all-or-nothing, răspuns scurt, eseu, cod și combinații. Include și întrebări de tipul „Care NU sunt caracteristicile lui X?".</p>
+            </div>
+          </section>
+
+          <div id="submitBar" class="submit-bar">
+            <button id="submitQuizBtn" class="submit-btn" type="button">Trimite quiz-ul</button>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- Results Overlay -->
+    <div id="resultsOverlay" class="results-overlay">
+      <div class="results-card">
+        <h2 id="resultsTitle">Rezultate</h2>
+        <div class="score-circle" id="scoreCircle">
+          <span class="score-value" id="scoreValue">0%</span>
+        </div>
+        <p class="score-label" id="scoreLabel">—</p>
+        <div class="results-breakdown" id="resultsBreakdown"></div>
+        <div class="results-actions">
+          <button class="primary-btn" type="button" id="newQuizBtn">Generează alt quiz</button>
+          <button class="ghost-btn" type="button" id="closeResultsBtn">Înapoi la întrebări</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
